@@ -1,0 +1,80 @@
+# Собирает APK прямо из архива LinguaForge.zip, загруженного в корень репозитория.
+# Распаковывать архив не нужно: это делает сама сборка.
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history: needed to find the most recently uploaded archive
+
+      - name: Unpack project archive
+        run: |
+          set -e
+          # take the most recently committed .zip in the repository root
+          ZIP=""; BEST=0
+          for f in *.zip; do
+            [ -e "$f" ] || continue
+            T=$(git log -1 --format=%ct -- "$f" || echo 0)
+            if [ -z "$ZIP" ] || [ "${T:-0}" -gt "$BEST" ]; then ZIP="$f"; BEST="${T:-0}"; fi
+          done
+          if [ -z "$ZIP" ]; then
+            echo "::error::В корне репозитория нет .zip-архива с проектом. Загрузите LinguaForge.zip."
+            exit 1
+          fi
+          echo "Archive: $ZIP"
+          rm -rf "$RUNNER_TEMP/src" && mkdir -p "$RUNNER_TEMP/src"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/src"
+          PROJECT=$(dirname "$(find "$RUNNER_TEMP/src" -maxdepth 3 -name settings.gradle.kts | head -n 1)")
+          if [ ! -f "$PROJECT/gradlew" ]; then
+            echo "::error::В архиве не найден проект Gradle (settings.gradle.kts и gradlew)."
+            exit 1
+          fi
+          chmod +x "$PROJECT/gradlew"
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          echo "Project directory: $PROJECT"
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK (licences accepted automatically)
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform 35 and build-tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug and release APK
+        working-directory: ${{ env.PROJECT }}
+        run: ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease
+
+      - name: Collect APKs
+        run: |
+          mkdir -p out
+          cp "$PROJECT"/app/build/outputs/apk/release/*.apk out/LinguaForge-release.apk
+          cp "$PROJECT"/app/build/outputs/apk/debug/*.apk   out/LinguaForge-debug.apk
+          ls -lh out
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LinguaForge-apk
+          path: out/*.apk
+          if-no-files-found: error
+          
