@@ -61,6 +61,18 @@ jobs:
           if [ -s "$PROJECT/gradle/wrapper/gradle-wrapper.jar" ]; then echo "WRAPPER_OK=true" >> "$GITHUB_ENV"; else echo "WRAPPER_OK=false" >> "$GITHUB_ENV"; fi
           echo "Project directory: $PROJECT"
 
+      - name: Check course files
+        shell: bash
+        run: |
+          set -eu
+          # a broken course JSON would not stop the build, but the app could not open the course: stop here instead
+          for f in "$PROJECT"/app/src/main/assets/course_*.json; do
+            [ -e "$f" ] || { echo "::error::В архиве нет файлов курса (app/src/main/assets/course_*.json)."; exit 1; }
+            python3 -c "import json, sys; json.load(open(sys.argv[1], encoding='utf-8'))" "$f" \
+              || { echo "::error::Файл курса $(basename "$f") повреждён."; exit 1; }
+          done
+          echo "Course files OK"
+
       - name: JDK 17
         uses: actions/setup-java@v4
         with:
@@ -150,4 +162,3 @@ jobs:
           if [ -f "$RUNNER_TEMP/build.log" ]; then
             grep -E "^e: |What went wrong" -A2 "$RUNNER_TEMP/build.log" | head -n 10 | while IFS= read -r l; do echo "::error::$l"; done || true
           fi
-          
